@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+
+# 环境变量与密钥（极其重要！）
+.env
+.env.local
+
+# 系统/编辑器缓存
+.DS_Store
+.vscode/
+.idea/

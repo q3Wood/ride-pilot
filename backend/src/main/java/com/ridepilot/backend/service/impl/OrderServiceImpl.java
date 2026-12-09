@@ -9,6 +9,9 @@ import com.ridepilot.backend.common.RedisConstants;
 import com.ridepilot.backend.common.UserContext;
 import com.ridepilot.backend.dto.order.OrderCancelDTO;
 import com.ridepilot.backend.dto.order.OrderCreateDTO;
+import com.ridepilot.backend.dto.order.OrderFinishDTO;
+import com.ridepilot.backend.dto.order.OrderStartDTO;
+import com.ridepilot.backend.dto.order.PriceEstimateDTO;
 import com.ridepilot.backend.entity.RideOrder;
 import com.ridepilot.backend.enums.CancelRoleEnum;
 import com.ridepilot.backend.enums.OrderStatusEnum;
@@ -17,6 +20,7 @@ import com.ridepilot.backend.mapper.RideOrderMapper;
 import com.ridepilot.backend.service.OrderService;
 import com.ridepilot.backend.utils.RedisCacheHelper;
 import com.ridepilot.backend.vo.order.OrderVO;
+import com.ridepilot.backend.vo.order.PriceEstimateVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
@@ -296,6 +300,157 @@ public class OrderServiceImpl implements OrderService {
                 log.info("订单超时未接单，系统已自动取消, orderId={}", orderId);
             }
         }
+    }
+
+    @Override
+    public PriceEstimateVO estimatePrice(PriceEstimateDTO dto) {
+        int vehicleType = dto.getVehicleType() == null ? 1 : dto.getVehicleType();
+        int isExpedited = dto.getIsExpedited() == null ? 0 : dto.getIsExpedited();
+
+        BigDecimal estDistance = calcDistanceKm(
+                dto.getStartLat().doubleValue(), dto.getStartLng().doubleValue(),
+                dto.getEndLat().doubleValue(), dto.getEndLng().doubleValue()
+        );
+        BigDecimal estPrice = calcEstimatePrice(estDistance, vehicleType, isExpedited);
+        return new PriceEstimateVO(estDistance, estPrice, vehicleType, isExpedited);
+    }
+
+    @Override
+    public OrderVO getDriverCurrentOrder() {
+        Long driverId = requireCurrentUserId();
+        List<RideOrder> list = rideOrderMapper.selectList(
+                new LambdaQueryWrapper<RideOrder>()
+                        .eq(RideOrder::getDriverId, driverId)
+                        .in(RideOrder::getOrderStatus,
+                                OrderStatusEnum.ACCEPTED.getCode(),
+                                OrderStatusEnum.ARRIVED.getCode(),
+                                OrderStatusEnum.IN_PROGRESS.getCode())
+                        .orderByDesc(RideOrder::getDriverAcceptTime)
+                        .last("LIMIT 1")
+        );
+        return list.isEmpty() ? null : toVO(list.get(0));
+    }
+
+    @Override
+    public OrderVO arriveOrder(Long orderId) {
+        Long driverId = requireCurrentUserId();
+        RideOrder order = getByOrderIdOrThrow(orderId);
+
+        if (!Objects.equals(order.getDriverId(), driverId)) {
+            throw new BusinessException("无权操作该订单");
+        }
+        if (!Objects.equals(order.getOrderStatus(), OrderStatusEnum.ACCEPTED.getCode())) {
+            throw new BusinessException("当前订单状态不是已接单，无法确认到达");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        int updated = rideOrderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
+                .eq(RideOrder::getOrderId, orderId)
+                .eq(RideOrder::getDriverId, driverId)
+                .eq(RideOrder::getOrderStatus, OrderStatusEnum.ACCEPTED.getCode())
+                .set(RideOrder::getOrderStatus, OrderStatusEnum.ARRIVED.getCode())
+                .set(RideOrder::getDriverArriveTime, now)
+        );
+        if (updated == 0) {
+            throw new BusinessException("订单状态已变更，操作失败");
+        }
+
+        redisCacheHelper.evictWithDoubleDelete(RedisConstants.ORDER_DETAIL_CACHE_PREFIX + orderId);
+        return toVO(getByOrderIdOrThrow(orderId));
+    }
+
+    @Override
+    public OrderVO startOrder(Long orderId, OrderStartDTO dto) {
+        Long driverId = requireCurrentUserId();
+        RideOrder order = getByOrderIdOrThrow(orderId);
+
+        if (!Objects.equals(order.getDriverId(), driverId)) {
+            throw new BusinessException("无权操作该订单");
+        }
+        if (!Objects.equals(order.getOrderStatus(), OrderStatusEnum.ARRIVED.getCode())) {
+            throw new BusinessException("请先确认到达上车点后再开始行程");
+        }
+        if (!Objects.equals(order.getSafetyCode(), dto.getSafetyCode().trim())) {
+            throw new BusinessException("安全码错误，请核对乘客提供的4位数字");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        int updated = rideOrderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
+                .eq(RideOrder::getOrderId, orderId)
+                .eq(RideOrder::getDriverId, driverId)
+                .eq(RideOrder::getOrderStatus, OrderStatusEnum.ARRIVED.getCode())
+                .set(RideOrder::getOrderStatus, OrderStatusEnum.IN_PROGRESS.getCode())
+                .set(RideOrder::getPickupTime, now)
+        );
+        if (updated == 0) {
+            throw new BusinessException("订单状态已变更，操作失败");
+        }
+
+        redisCacheHelper.evictWithDoubleDelete(RedisConstants.ORDER_DETAIL_CACHE_PREFIX + orderId);
+        return toVO(getByOrderIdOrThrow(orderId));
+    }
+
+    @Override
+    public OrderVO finishOrder(Long orderId, OrderFinishDTO dto) {
+        Long driverId = requireCurrentUserId();
+        RideOrder order = getByOrderIdOrThrow(orderId);
+
+        if (!Objects.equals(order.getDriverId(), driverId)) {
+            throw new BusinessException("无权操作该订单");
+        }
+        if (!Objects.equals(order.getOrderStatus(), OrderStatusEnum.IN_PROGRESS.getCode())) {
+            throw new BusinessException("只有行程中的订单才能结束");
+        }
+
+        BigDecimal realDistance = (dto != null && dto.getRealDistance() != null)
+                ? dto.getRealDistance().setScale(3, RoundingMode.HALF_UP)
+                : order.getEstDistance();
+        BigDecimal realPrice = calcEstimatePrice(realDistance, order.getVehicleType(), order.getIsExpedited());
+
+        LocalDateTime now = LocalDateTime.now();
+        int updated = rideOrderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
+                .eq(RideOrder::getOrderId, orderId)
+                .eq(RideOrder::getDriverId, driverId)
+                .eq(RideOrder::getOrderStatus, OrderStatusEnum.IN_PROGRESS.getCode())
+                .set(RideOrder::getOrderStatus, OrderStatusEnum.WAIT_PAY.getCode())
+                .set(RideOrder::getFinishTime, now)
+                .set(RideOrder::getRealDistance, realDistance)
+                .set(RideOrder::getRealPrice, realPrice)
+        );
+        if (updated == 0) {
+            throw new BusinessException("订单状态已变更，操作失败");
+        }
+
+        redisCacheHelper.evictWithDoubleDelete(RedisConstants.ORDER_DETAIL_CACHE_PREFIX + orderId);
+        return toVO(getByOrderIdOrThrow(orderId));
+    }
+
+    @Override
+    public OrderVO payOrder(Long orderId) {
+        Long currentUserId = requireCurrentUserId();
+        RideOrder order = getByOrderIdOrThrow(orderId);
+
+        if (!Objects.equals(order.getUserId(), currentUserId)) {
+            throw new BusinessException("只能支付自己发起的订单");
+        }
+        if (!Objects.equals(order.getOrderStatus(), OrderStatusEnum.WAIT_PAY.getCode())) {
+            throw new BusinessException("当前订单状态不是待支付");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        int updated = rideOrderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
+                .eq(RideOrder::getOrderId, orderId)
+                .eq(RideOrder::getUserId, currentUserId)
+                .eq(RideOrder::getOrderStatus, OrderStatusEnum.WAIT_PAY.getCode())
+                .set(RideOrder::getOrderStatus, OrderStatusEnum.PAID.getCode())
+                .set(RideOrder::getPayTime, now)
+        );
+        if (updated == 0) {
+            throw new BusinessException("订单状态已变更，支付失败");
+        }
+
+        redisCacheHelper.evictWithDoubleDelete(RedisConstants.ORDER_DETAIL_CACHE_PREFIX + orderId);
+        return toVO(getByOrderIdOrThrow(orderId));
     }
 
     // ==================== 私有辅助方法 ====================

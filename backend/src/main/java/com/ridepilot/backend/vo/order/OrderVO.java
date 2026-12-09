@@ -43,5 +43,8 @@ public class OrderVO {
     private LocalDateTime createTime;
     private LocalDateTime scheduledTime;
     private LocalDateTime driverAcceptTime;
+    private LocalDateTime driverArriveTime;
+    private LocalDateTime pickupTime;
     private LocalDateTime finishTime;
+    private LocalDateTime payTime;
 }

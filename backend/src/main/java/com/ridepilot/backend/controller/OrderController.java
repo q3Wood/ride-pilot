@@ -4,8 +4,12 @@ import com.ridepilot.backend.common.PageResult;
 import com.ridepilot.backend.common.Result;
 import com.ridepilot.backend.dto.order.OrderCancelDTO;
 import com.ridepilot.backend.dto.order.OrderCreateDTO;
+import com.ridepilot.backend.dto.order.OrderFinishDTO;
+import com.ridepilot.backend.dto.order.OrderStartDTO;
+import com.ridepilot.backend.dto.order.PriceEstimateDTO;
 import com.ridepilot.backend.service.OrderService;
 import com.ridepilot.backend.vo.order.OrderVO;
+import com.ridepilot.backend.vo.order.PriceEstimateVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -62,5 +66,45 @@ public class OrderController {
     @PostMapping("/{orderId}/grab")
     public Result<OrderVO> grabOrder(@PathVariable Long orderId) {
         return Result.success(orderService.grabOrder(orderId));
+    }
+
+    @Operation(summary = "预估打车里程与价格")
+    @PostMapping("/estimate")
+    public Result<PriceEstimateVO> estimatePrice(@RequestBody @Valid PriceEstimateDTO dto) {
+        return Result.success(orderService.estimatePrice(dto));
+    }
+
+    @Operation(summary = "司机查询当前进行中的订单")
+    @GetMapping("/driver/current")
+    public Result<OrderVO> getDriverCurrentOrder() {
+        return Result.success(orderService.getDriverCurrentOrder());
+    }
+
+    @Operation(summary = "司机到达上车点 (20->30)")
+    @PostMapping("/{orderId}/arrive")
+    public Result<OrderVO> arriveOrder(@PathVariable Long orderId) {
+        return Result.success(orderService.arriveOrder(orderId));
+    }
+
+    @Operation(summary = "司机核销安全码开始行程 (30->40)")
+    @PostMapping("/{orderId}/start")
+    public Result<OrderVO> startOrder(
+            @PathVariable Long orderId,
+            @RequestBody @Valid OrderStartDTO dto) {
+        return Result.success(orderService.startOrder(orderId, dto));
+    }
+
+    @Operation(summary = "司机结束行程待支付 (40->50)")
+    @PostMapping("/{orderId}/finish")
+    public Result<OrderVO> finishOrder(
+            @PathVariable Long orderId,
+            @RequestBody(required = false) @Valid OrderFinishDTO dto) {
+        return Result.success(orderService.finishOrder(orderId, dto));
+    }
+
+    @Operation(summary = "乘客模拟支付订单 (50->60)")
+    @PostMapping("/{orderId}/pay")
+    public Result<OrderVO> payOrder(@PathVariable Long orderId) {
+        return Result.success(orderService.payOrder(orderId));
     }
 }

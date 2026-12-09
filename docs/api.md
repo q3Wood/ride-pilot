@@ -43,7 +43,7 @@
 - **取消方**（`cancel_role`）：`1`-乘客取消、`2`-司机取消、`3`-系统超时取消。
 - **金额与距离**：`est_distance` / `est_price` 等为 `BigDecimal`，以 JSON 数字返回；`orderId`、`userId`、`driverId` 因 `@JsonFormat(shape = STRING)` 以 **字符串** 返回，防止前端精度丢失。时间为 `LocalDateTime`，以 ISO 字符串返回（如 `2026-12-07T13:30:00`）。
 
-### Phase 1~2 接口总览（共 10 个）
+### Phase 1~2 接口总览（共 16 个）
 
 > 所有接口均返回 `Result<T>` 包装结构；下表 `data` 列为 `Result.data` 的实际类型。`X-User-Id` 由 `MockAuthInterceptor` 读取，**不传默认 `1001`**（测试乘客）；司机相关接口请显式传司机 ID（如 `2001`）。
 
@@ -55,6 +55,12 @@
 | Phase 1 | `POST` | `/api/orders/{orderId}/cancel` | Path: `orderId`；Body(可选): `OrderCancelDTO` | `OrderVO` | 可选（须为下单乘客本人） |
 | Phase 2 | `GET` | `/api/orders/pool` | 无 | `List<OrderVO>` | 可选（司机传司机 ID） |
 | Phase 2 | `POST` | `/api/orders/{orderId}/grab` | Path: `orderId` | `OrderVO` | **司机 ID（如 2001）** |
+| Phase 2 | `POST` | `/api/orders/estimate` | Body: `PriceEstimateDTO` | `PriceEstimateVO` | 可选（任意用户） |
+| Phase 2 | `GET` | `/api/orders/driver/current` | 无 | `OrderVO`（无进行中订单时为 `null`） | **司机 ID（如 2001）** |
+| Phase 2 | `POST` | `/api/orders/{orderId}/arrive` | Path: `orderId` | `OrderVO` | **司机 ID（如 2001）** |
+| Phase 2 | `POST` | `/api/orders/{orderId}/start` | Path: `orderId`；Body: `OrderStartDTO` | `OrderVO` | **司机 ID（如 2001）** |
+| Phase 2 | `POST` | `/api/orders/{orderId}/finish` | Path: `orderId`；Body(可选): `OrderFinishDTO` | `OrderVO` | **司机 ID（如 2001）** |
+| Phase 2 | `POST` | `/api/orders/{orderId}/pay` | Path: `orderId` | `OrderVO` | 可选（须为下单乘客本人） |
 | Phase 2 | `POST` | `/api/drivers/location` | Body: `DriverLocationDTO` | `null` (`Result<Void>`) | **司机 ID（如 2001）** |
 | Phase 2 | `POST` | `/api/drivers/offline` | 无 | `null` (`Result<Void>`) | **司机 ID（如 2001）** |
 | Phase 2 | `GET` | `/api/drivers/nearby` | Query: `lng`、`lat`、`radiusKm=5.0`、`limit=10` | `List<NearbyDriverVO>` | 可选（任意用户） |
@@ -91,12 +97,15 @@
 | endLng | number | 必须 | 终点经度 |
 | estDistance | number | 否 | 预估里程（公里，Haversine 距离 × 1.25 绕路系数） |
 | estPrice | number | 否 | 预估一口价（起步价 + 里程费 + 加急费） |
-| realDistance | number | 否 | 实际里程，当前阶段暂为 `null` |
-| realPrice | number | 否 | 实际车费，当前阶段暂为 `null` |
+| realDistance | number | 否 | 实际里程（公里），结束行程时写入；未结束时为 `null` |
+| realPrice | number | 否 | 实际车费（元），结束行程时按实际里程计算；未结束时为 `null` |
 | createTime | string | 必须 | 下单时间 |
 | scheduledTime | string | 否 | 预约上车时间，非预约单为 `null` |
 | driverAcceptTime | string | 否 | 司机接单时间 |
+| driverArriveTime | string | 否 | 司机到达上车点时间 |
+| pickupTime | string | 否 | 乘客上车 / 开始行程时间 |
 | finishTime | string | 否 | 行程结束时间 |
+| payTime | string | 否 | 支付完成时间 |
 
 ---
 
@@ -520,6 +529,186 @@
 {
   "code": 1,
   "message": "不能抢自己发布的订单",
+  "data": null
+}
+```
+
+---
+
+### 1.7 预估打车里程与价格
+
+- **接口路径**：`POST /api/orders/estimate`
+- **请求头 (Headers)**：`Content-Type: application/json`；`X-User-Id` 可选（任意用户）
+- **请求参数说明 (JSON Body - `PriceEstimateDTO`)**：
+
+| 参数名 | 类型 | 是否必须 | 默认值 | 校验规则与备注 |
+| :--- | :--- | :--- | :--- | :--- |
+| startLat | number | 必须 | 无 | 起点纬度，`-90.0` ~ `90.0` |
+| startLng | number | 必须 | 无 | 起点经度，`-180.0` ~ `180.0` |
+| endLat | number | 必须 | 无 | 终点纬度，`-90.0` ~ `90.0` |
+| endLng | number | 必须 | 无 | 终点经度，`-180.0` ~ `180.0` |
+| vehicleType | number | 否 | 1 | 车辆类型：1-快车，2-优享，3-专车 |
+| isExpedited | number | 否 | 0 | 是否加急：0-否，1-是 |
+
+- **请求样例**：
+
+```json
+{
+  "startLat": 23.157900,
+  "startLng": 113.356800,
+  "endLat": 23.106400,
+  "endLng": 113.324500,
+  "vehicleType": 1,
+  "isExpedited": 0
+}
+```
+
+- **响应数据说明 (`Result<PriceEstimateVO>`)**：
+
+| 字段名 | 类型 | 备注 |
+| :--- | :--- | :--- |
+| estDistance | number | 预估里程（公里） |
+| estPrice | number | 预估一口价（元） |
+| vehicleType | number | 车辆类型 |
+| isExpedited | number | 是否加急 |
+
+- **成功响应样例**：
+
+```json
+{
+  "code": 0,
+  "message": "操作成功",
+  "data": {
+    "estDistance": 7.32,
+    "estPrice": 19.37,
+    "vehicleType": 1,
+    "isExpedited": 0
+  }
+}
+```
+
+---
+
+### 1.8 司机查询当前进行中的订单
+
+- **接口路径**：`GET /api/orders/driver/current`
+- **请求头 (Headers)**：`X-User-Id`（**司机 ID，如 `2001`**）
+- **请求参数**：无
+- **业务规则**：查询 `driverId` 为当前司机且状态为 `20`（已接单）、`30`（已到达）、`40`（行程中）的订单，按 `driverAcceptTime` 倒序取最新 1 条；无进行中订单时 `data` 为 `null`。
+- **响应数据说明 (`Result<OrderVO>`)**：`data` 为 `OrderVO` 或 `null`。
+- **成功响应样例（有进行中订单）**：同 1.1 的 `data` 结构，`orderStatus` 为 `20/30/40` 之一。
+- **成功响应样例（无订单）**：
+
+```json
+{
+  "code": 0,
+  "message": "操作成功",
+  "data": null
+}
+```
+
+---
+
+### 1.9 司机到达上车点（20 → 30）
+
+- **接口路径**：`POST /api/orders/{orderId}/arrive`
+- **请求头 (Headers)**：`X-User-Id`（**司机 ID，如 `2001`**）
+- **路径参数**：`orderId`（必须，业务订单号）
+- **请求参数**：无请求体。
+- **业务规则**：仅该订单接单司机可操作；订单状态必须为 `20`（已接单）；带 `orderId + driverId + status=20` 条件更新为 `30`，写入 `driverArriveTime`；成功后执行订单详情缓存双删。
+- **成功响应样例**：`Result<OrderVO>`，`orderStatus = 30`、`orderStatusDesc = "司机已到达"`、`driverArriveTime` 有值。
+- **失败响应样例**：
+
+```json
+{
+  "code": 1,
+  "message": "当前订单状态不是已接单，无法确认到达",
+  "data": null
+}
+```
+
+---
+
+### 1.10 司机核销安全码开始行程（30 → 40）
+
+- **接口路径**：`POST /api/orders/{orderId}/start`
+- **请求头 (Headers)**：`Content-Type: application/json`；`X-User-Id`（**司机 ID，如 `2001`**）
+- **路径参数**：`orderId`（必须）
+- **请求参数说明 (JSON Body - `OrderStartDTO`)**：
+
+| 参数名 | 类型 | 是否必须 | 校验规则与备注 |
+| :--- | :--- | :--- | :--- |
+| safetyCode | string | 必须 | 4 位数字，正则 `^\d{4}$`；需与下单时生成的安全码一致 |
+
+- **请求样例**：
+
+```json
+{
+  "safetyCode": "5808"
+}
+```
+
+- **业务规则**：仅接单司机可操作；状态必须为 `30`（已到达）；安全码校验通过后带条件更新为 `40`（行程中），写入 `pickupTime`；成功后双删缓存。
+- **成功响应样例**：`Result<OrderVO>`，`orderStatus = 40`、`orderStatusDesc = "行程中"`、`pickupTime` 有值。
+- **失败响应样例**：
+
+```json
+{
+  "code": 1,
+  "message": "安全码错误，请核对乘客提供的4位数字",
+  "data": null
+}
+```
+
+---
+
+### 1.11 司机结束行程待支付（40 → 50）
+
+- **接口路径**：`POST /api/orders/{orderId}/finish`
+- **请求头 (Headers)**：`Content-Type: application/json`（携带 Body 时）；`X-User-Id`（**司机 ID，如 `2001`**）
+- **路径参数**：`orderId`（必须）
+- **请求参数说明 (JSON Body - `OrderFinishDTO`，可省略)**：
+
+| 参数名 | 类型 | 是否必须 | 默认值 | 校验规则与备注 |
+| :--- | :--- | :--- | :--- | :--- |
+| realDistance | number | 否 | 预估里程 | 实际行驶里程（公里），最小 `0.1`，保留 3 位小数 |
+
+- **请求样例**：
+
+```json
+{
+  "realDistance": 8.50
+}
+```
+
+- **业务规则**：仅接单司机可操作；状态必须为 `40`（行程中）；`realPrice` 按实际里程重算（起步价 + 里程费 + 加急费）；带条件更新为 `50`（已完成待支付），写入 `finishTime`、`realDistance`、`realPrice`；成功后双删缓存。Body 传 `{}` 或不传则默认按预估里程结算。
+- **成功响应样例**：`Result<OrderVO>`，`orderStatus = 50`、`orderStatusDesc = "已完成待支付"`、`finishTime` / `realDistance` / `realPrice` 有值。
+- **失败响应样例**：
+
+```json
+{
+  "code": 1,
+  "message": "只有行程中的订单才能结束",
+  "data": null
+}
+```
+
+---
+
+### 1.12 乘客模拟支付订单（50 → 60）
+
+- **接口路径**：`POST /api/orders/{orderId}/pay`
+- **请求头 (Headers)**：`X-User-Id`（可选，**须为下单乘客本人**，默认 1001）
+- **路径参数**：`orderId`（必须）
+- **请求参数**：无请求体。
+- **业务规则**：仅下单乘客本人可支付；状态必须为 `50`（待支付）；带 `orderId + userId + status=50` 条件更新为 `60`（已支付），写入 `payTime`；成功后双删缓存。
+- **成功响应样例**：`Result<OrderVO>`，`orderStatus = 60`、`orderStatusDesc = "已支付"`、`payTime` 有值。
+- **失败响应样例**：
+
+```json
+{
+  "code": 1,
+  "message": "当前订单状态不是待支付",
   "data": null
 }
 ```
