@@ -1,5 +1,6 @@
 package com.ridepilot.backend.controller;
 
+import com.ridepilot.backend.annotation.RequireRole;
 import com.ridepilot.backend.common.PageResult;
 import com.ridepilot.backend.common.Result;
 import com.ridepilot.backend.dto.order.OrderCancelDTO;
@@ -27,12 +28,14 @@ public class OrderController {
 
     private final OrderService orderService;
 
+    @RequireRole("USER")
     @Operation(summary = "乘客创建打车订单")
     @PostMapping
     public Result<OrderVO> createOrder(@RequestBody @Valid OrderCreateDTO dto) {
         return Result.success(orderService.createOrder(dto));
     }
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机查看当前待抢订单池")
     @GetMapping("/pool")
     public Result<List<OrderVO>> listOrderPool() {
@@ -54,6 +57,7 @@ public class OrderController {
         return Result.success(orderService.listMyOrders(orderStatus, pageNum, pageSize));
     }
 
+    @RequireRole("USER")
     @Operation(summary = "乘客取消订单")
     @PostMapping("/{orderId}/cancel")
     public Result<OrderVO> cancelOrder(
@@ -62,6 +66,7 @@ public class OrderController {
         return Result.success(orderService.cancelOrder(orderId, dto));
     }
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机原子抢单(Lua)")
     @PostMapping("/{orderId}/grab")
     public Result<OrderVO> grabOrder(@PathVariable Long orderId) {
@@ -74,18 +79,21 @@ public class OrderController {
         return Result.success(orderService.estimatePrice(dto));
     }
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机查询当前进行中的订单")
     @GetMapping("/driver/current")
     public Result<OrderVO> getDriverCurrentOrder() {
         return Result.success(orderService.getDriverCurrentOrder());
     }
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机到达上车点 (20->30)")
     @PostMapping("/{orderId}/arrive")
     public Result<OrderVO> arriveOrder(@PathVariable Long orderId) {
         return Result.success(orderService.arriveOrder(orderId));
     }
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机核销安全码开始行程 (30->40)")
     @PostMapping("/{orderId}/start")
     public Result<OrderVO> startOrder(
@@ -94,6 +102,7 @@ public class OrderController {
         return Result.success(orderService.startOrder(orderId, dto));
     }
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机结束行程待支付 (40->50)")
     @PostMapping("/{orderId}/finish")
     public Result<OrderVO> finishOrder(
@@ -102,6 +111,7 @@ public class OrderController {
         return Result.success(orderService.finishOrder(orderId, dto));
     }
 
+    @RequireRole("USER")
     @Operation(summary = "乘客模拟支付订单 (50->60)")
     @PostMapping("/{orderId}/pay")
     public Result<OrderVO> payOrder(@PathVariable Long orderId) {

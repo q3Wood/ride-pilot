@@ -1,8 +1,9 @@
 package com.ridepilot.backend.config;
 
-import com.ridepilot.backend.interceptors.MockAuthInterceptor;
+import com.ridepilot.backend.interceptors.LoginInterceptor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -10,20 +11,29 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @RequiredArgsConstructor
 public class WebMvcConfig implements WebMvcConfigurer {
 
-    private final MockAuthInterceptor mockAuthInterceptor;
+    private final LoginInterceptor loginInterceptor;
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(mockAuthInterceptor)
-                // 拦截所有 /api 开头的业务接口
+        registry.addInterceptor(loginInterceptor)
                 .addPathPatterns("/api/**")
-                // 放行登录注册接口（给以后留位置）以及 Swagger 文档、错误页
                 .excludePathPatterns(
-                        "/api/auth/**",
+                        "/api/auth/login",
+                        "/api/auth/register",
                         "/swagger-ui/**",
                         "/swagger-ui.html",
                         "/v3/api-docs/**",
                         "/error"
                 );
+    }
+
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/**")
+                .allowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*")
+                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+                .allowedHeaders("*")
+                .allowCredentials(true)
+                .maxAge(3600);
     }
 }

@@ -1,5 +1,6 @@
 package com.ridepilot.backend.controller;
 
+import com.ridepilot.backend.annotation.RequireRole;
 import com.ridepilot.backend.common.Result;
 import com.ridepilot.backend.dto.driver.DriverLocationDTO;
 import com.ridepilot.backend.service.DriverLocationService;
@@ -20,6 +21,7 @@ public class DriverLocationController {
 
     private final DriverLocationService driverLocationService;
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机上线/上报实时位置（刷新60秒心跳）")
     @PostMapping("/location")
     public Result<Void> reportLocation(@RequestBody @Valid DriverLocationDTO dto) {
@@ -27,6 +29,7 @@ public class DriverLocationController {
         return Result.success();
     }
 
+    @RequireRole("DRIVER")
     @Operation(summary = "司机主动下线")
     @PostMapping("/offline")
     public Result<Void> offline() {

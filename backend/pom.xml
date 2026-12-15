@@ -85,6 +85,19 @@
             <artifactId>mybatis-plus-jsqlparser</artifactId>
             <version>3.5.18</version>
         </dependency>
+
+        <!-- Java-JWT (与你 oj-backend 一致) -->
+        <dependency>
+            <groupId>com.auth0</groupId>
+            <artifactId>java-jwt</artifactId>
+            <version>4.5.1</version>
+        </dependency>
+
+        <!-- 仅引入 BCrypt 密码加密器，不引入全套 Security 拦截链 -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

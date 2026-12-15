@@ -17,3 +17,7 @@ spring:
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+ridepilot:
+  ai-service:
+    url: http://localhost:8000
